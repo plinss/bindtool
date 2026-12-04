@@ -9,8 +9,8 @@ description = 'Preprocessor for Bind9 zone files'
 readme = 'README.md'
 requires-python = '>= 3.10'
 dependencies = [
-	'bind9-records >= 1.0.0, < 2.0.0',
-	'cryptography >= 50.0.0',
+	'bind9-records >= 1.1.0, < 2.0.0',
+	'cryptography >= 51.0.1',
 	'py3dns >= 3.1.0, < 5.0.0',
 ]
 dynamic = ['version']
@@ -35,14 +35,12 @@ ldap = [
 ]
 
 dev = [
-	'types-PyYAML',
-	'types-setuptools',
 	'flake8',
 	'flake8-annotations',
 	'flake8-bandit',
+	'flake8-broken-line',
 	'flake8-bugbear',
 	'flake8-commas',
-	'flake8-comprehensions',
 	'flake8-continuation',
 	'flake8-datetimez',
 	'flake8-docstrings',
@@ -57,7 +55,9 @@ dev = [
 	'flake8-use-fstring',
 	'pep8-naming',
 	'pyright',
-	'setuptools < 80.5.0',
+	'setuptools',
+	'types-PyYAML',
+	'types-setuptools',
 ]
 
 

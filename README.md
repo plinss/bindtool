@@ -409,6 +409,34 @@ Becomes:
     _acme-challenge.example.com     TXT     "Tu6B_E8PvD1aE1S4CqHPfsgkU3YcdIjhpRDFlhLu0r4"
 
 
+### BIMI Records
+
+BIMI (TXT) records are specified as follows:
+
+    {{bimi:selector:location:evidence_location:local_part_selector:avatar_preference:host:ttl}}
+
+All arguments are optional.
+
+* `selector` is the DKIM selector.
+The default value is specified in the `settings` section of the config file.
+* `location` is the URL of the BIMI indicator image.
+* `evidence_location` is the URL of the BIMI certificate.
+* `local_part_selector` is the list of local part selectors.
+* `avatar_preference` is one of the following: `personal`, or `brand`.
+* `host` is the host name for the BIMI key.
+The default value is `@`
+* `ttl` is the TTL value for the TXT record.
+The default value is empty.
+
+Example:
+
+    {{bimi:}}
+
+Becomes:
+
+    default._bimi  TXT "v=BIMI1; l=; a="
+
+
 ### DKIM Records
 
 DKIM (TXT) records are specified as follows:

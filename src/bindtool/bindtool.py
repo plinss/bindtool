@@ -18,7 +18,7 @@ from typing import Any, IO, NoReturn, TYPE_CHECKING, TypeAlias, cast
 import DNS
 
 from bind9_records import (
-    CertificateAuthorityAuthorizationData, DKIMData, DMARCData, Data, Record,
+    BIMIData, CertificateAuthorityAuthorizationData, DKIMData, DMARCData, Data, Record,
     SSHFingerprintData, ServiceBindingData, StartOfAuthorityData, TLSAssociationData, TextData,
 )
 
@@ -64,7 +64,8 @@ class BindToolError(Exception):
     pass
 
 
-Params: TypeAlias = dict[str, (str | int | bool | None)]
+Param: TypeAlias = (str | int | bool | None)
+Params: TypeAlias = dict[str, Param]
 
 
 PEM_RE = re.compile(rb'^-----BEGIN (?P<label>([\x21-\x2C\x2E-\x7E]+)([ -]?[\x21-\x2C\x2E-\x7E]+)*)-----$', re.MULTILINE)
@@ -126,7 +127,7 @@ class BindTool:
                 },
                 'tlsa': {
                     'port': 443,
-                    'host': None,
+                    'host': '',
                     'usage': 'pkix-ee',
                     'selector': 'spki',
                     'proto': 'tcp',
@@ -144,7 +145,7 @@ class BindTool:
                     'pass': None,
                 },
                 'smimea': {
-                    'host': None,
+                    'host': '',
                     'usage': 'pkix-ee',
                     'selector': 'cert',
                     'ttl': None,
@@ -159,8 +160,17 @@ class BindTool:
                     'flag': 0,
                     'ttl': None,
                 },
+                'bimi': {
+                    'host': '',
+                    'location': None,
+                    'evidence_location': None,
+                    'local_part_selector': None,
+                    'avatar_preference': None,
+                    'ttl': None,
+                    'selector': 'default',
+                },
                 'dkim': {
-                    'host': None,
+                    'host': '',
                     'ttl': None,
                     'selector': 'default',
                 },
@@ -172,10 +182,10 @@ class BindTool:
                     'options': 'any',
                     'dkim_alignment': 'relaxed',
                     'spf_alignment': 'relaxed',
-                    'report_format': 'afrf',
-                    'interval': 86400,
-                    'percent': 100,
-                    'host': None,
+                    'report_format': None,
+                    'interval': None,
+                    'percent': None,
+                    'host': '',
                     'ttl': None,
                 },
                 'svcb': {
@@ -307,7 +317,7 @@ class BindTool:
         out: dict[str, Any] = (dict(fill) if (fill) else {})
         defaults = cast(dict, self._config('defaults', key=type, default={}))
         for key, value in defaults.items():
-            out[key] = str(value) if (value is not None) else ''
+            out[key] = (str(value) if (value is not None) else None)
         return out
 
     def _ldap(self, key: str) -> str:
@@ -454,7 +464,7 @@ class BindTool:
         return params
 
     def _rr(self, type: str, params: Params, data: (Data | str), *, name: (str | None) = None) -> str:
-        name = (name if (name is not None) else str(params['host']))
+        name = (name if (name is not None) else str(params['host'] or ''))
         ttl = (int(params['ttl']) if (('ttl' in params) and params['ttl']) else None)
         if (isinstance(data, str)):
             data = Data.create(data, record_type=type)
@@ -471,7 +481,7 @@ class BindTool:
         with open(cert_file_path, 'rb') as cert_file:
             cert_data = cert_file.read()
         try:
-            if (PEM_RE.match(cert_data)):
+            if (PEM_RE.search(cert_data)):
                 certificate = load_pem_x509_certificate(cert_data)
             else:
                 certificate = load_der_x509_certificate(cert_data)
@@ -480,10 +490,10 @@ class BindTool:
         self.certificates[cert_file_path] = certificate
         return certificate
 
-    def _load_certificates(self, cert_file_name: str, type: str, *, username: str = '') -> Sequence[Certificate]:
+    def _load_certificates(self, cert_file_name: str, type: Param, *, username: str = '') -> Sequence[Certificate]:
         certificates: list[Certificate] = []
         username = (f'{username}@' if (username) else username)
-        key_types = [type] if (type) else ['rsa', 'ecdsa']
+        key_types = [str(type)] if (type) else ['rsa', 'ecdsa']
 
         for key_type in key_types:
             cert_file_path = self._find_file('certificate', cert_file_name, key_type=key_type, username=username)
@@ -503,7 +513,7 @@ class BindTool:
         with open(private_key_path, 'rb') as private_key_file:
             private_key_data = private_key_file.read()
         password = (passphrase.encode('utf-8') if (passphrase) else None)
-        if (PEM_RE.match(private_key_data)):
+        if (PEM_RE.search(private_key_data)):
             private_key = load_pem_private_key(private_key_data, password)
         else:
             private_key = load_der_private_key(private_key_data, password)
@@ -512,10 +522,10 @@ class BindTool:
         self.public_keys[private_key_path] = public_key
         return public_key
 
-    def _load_public_keys(self, cert_file_name: str, type: str, passphrase: str, *, username: str = '') -> Sequence[PublicKeyTypes]:
+    def _load_public_keys(self, cert_file_name: str, type: Param, passphrase: str, *, username: str = '') -> Sequence[PublicKeyTypes]:
         public_keys: list[PublicKeyTypes] = []
         username = (f'{username}@' if (username) else username)
-        key_types = [type] if (type) else ['rsa', 'ecdsa']
+        key_types = [str(type)] if (type) else ['rsa', 'ecdsa']
 
         for key_type in key_types:
             cert_file_path = self._find_file('certificate', cert_file_name, key_type=key_type, username=username)
@@ -546,15 +556,23 @@ class BindTool:
         self._warn('DKIM key', selector, 'for', domain, 'not found')
         return None
 
-    def _validate(self, params: Params, command: str, param: str, values: Sequence[str], *, convert: (Sequence[str] | None) = None) -> None:
-        if (params[param] not in values):
-            self._error('Unknown value', self._quoted(params[param]), 'for', param, 'in', self._command(command), '.\n',
+    def _validate(self, params: Params, command: str, param: str, values: Sequence[str],
+                  *, convert: (Sequence[str] | None) = None, allow_none: bool = False) -> None:
+        value = params[param]
+        if ((value in (None, '')) and allow_none):
+            params[param] = None
+            return
+        if (value not in values):
+            self._error('Unknown value', self._quoted(value), 'for', param, 'in', self._command(command), '.\n',
                         'Must be one of:', self._quoted(*values))
         if (convert):
-            params[param] = convert[values.index(params[param])]
+            params[param] = convert[values.index(value)]
 
-    def _validate_numeric(self, params: Params, command: str, param: str) -> None:
+    def _validate_numeric(self, params: Params, command: str, param: str, *, allow_none: bool = False) -> None:
         value = params[param]
+        if ((value in (None, '')) and allow_none):
+            params[param] = None
+            return
         if ((value is None) or (isinstance(value, str) and not value.isdigit())):
             self._error(param.title(), 'must be numeric for', self._command(command))
         params[param] = int(value)
@@ -589,7 +607,7 @@ class BindTool:
 
     def sshfp_record(self, args: Sequence[tuple[str, str]], command: str, zone_name: str) -> str:
         params = self._parse_args('sshfp', args, ['host', 'key_file', 'ttl', 'type'], {}, {}, command)
-        self._validate(params, command, 'type', ('', 'rsa', 'dsa', 'ecdsa', 'ed25519'))
+        self._validate(params, command, 'type', ('rsa', 'dsa', 'ecdsa', 'ed25519'), allow_none=True)
 
         key_types = [str(params['type'])] if (params['type']) else ['rsa', 'dsa', 'ecdsa', 'ed25519']
 
@@ -617,17 +635,17 @@ class BindTool:
         self._validate(params, command, 'usage', ('pkix-ta', 'pkix-ee', 'dane-ta', 'dane-ee'))
         self._validate(params, command, 'selector', ('cert', 'spki'))
         self._validate(params, command, 'proto', ('tcp', 'udp', 'sctp', 'dccp'))
-        self._validate(params, command, 'type', ('', 'rsa', 'ecdsa'))
+        self._validate(params, command, 'type', ('rsa', 'ecdsa'), allow_none=True)
 
         name = '_{port}._{proto}{host}'.format(**params)  # noqa: FS002
         output = ''
         if ('cert' == params['selector']):
-            certificates = self._load_certificates(str(params['cert_file']), str(params['type']))
+            certificates = self._load_certificates(str(params['cert_file']), params['type'])
             for certificate in certificates:
                 output += self._rr('TLSA', params, TLSAssociationData.create(None, certificate=certificate, matching=1, **params), name=name)
                 output += self._rr('TLSA', params, TLSAssociationData.create(None, certificate=certificate, matching=2, **params), name=name)
         else:
-            public_keys = self._load_public_keys(str(params['cert_file']), str(params['type']), str(params['pass']))
+            public_keys = self._load_public_keys(str(params['cert_file']), params['type'], str(params['pass']))
             for public_key in public_keys:
                 output += self._rr('TLSA', params, TLSAssociationData.create(None, public_key=public_key, matching=1, **params), name=name)
                 output += self._rr('TLSA', params, TLSAssociationData.create(None, public_key=public_key, matching=2, **params), name=name)
@@ -640,9 +658,9 @@ class BindTool:
         self._validate(params, command, 'usage', ('pkix-ta', 'pkix-ee', 'dane-ta', 'dane-ee'))
         self._validate(params, command, 'selector', ('cert', 'spki'))
         self._validate(params, command, 'proto', ('tcp', 'udp', 'sctp', 'dccp'))
-        self._validate(params, command, 'type', ('', 'rsa', 'ecdsa'))
+        self._validate(params, command, 'type', ('rsa', 'ecdsa'), allow_none=True)
 
-        certificates = self._load_certificates(str(params['cert_file']), str(params['type']))
+        certificates = self._load_certificates(str(params['cert_file']), params['type'])
         if (not certificates):
             return ''
 
@@ -680,18 +698,18 @@ class BindTool:
             self._error('smimea record must specify user', self._command(command))
         self._validate(params, command, 'usage', ('pkix-ta', 'pkix-ee', 'dane-ta', 'dane-ee'))
         self._validate(params, command, 'selector', ('cert', 'spki'))
-        self._validate(params, command, 'type', ('', 'rsa', 'ecdsa'))
+        self._validate(params, command, 'type', ('rsa', 'ecdsa'), allow_none=True)
 
         name = '{userhash}._smimecert{host}'.format(userhash=self._email_hash(str(params['user'])), **params)  # noqa: FS002
         output = ''
         if ('cert' == params['selector']):
-            certificates = self._load_certificates(str(params['cert_file']), str(params['type']), username=str(params['user']))
+            certificates = self._load_certificates(str(params['cert_file']), params['type'], username=str(params['user']))
             for certificate in certificates:
                 output += self._rr('SMIMEA', params, TLSAssociationData.create(None, certificate=certificate, matching=0, **params), name=name)
                 output += self._rr('SMIMEA', params, TLSAssociationData.create(None, certificate=certificate, matching=1, **params), name=name)
                 output += self._rr('SMIMEA', params, TLSAssociationData.create(None, certificate=certificate, matching=2, **params), name=name)
         else:
-            public_keys = self._load_public_keys(str(params['cert_file']), str(params['type']), str(params['pass']), username=str(params['user']))
+            public_keys = self._load_public_keys(str(params['cert_file']), params['type'], str(params['pass']), username=str(params['user']))
             for public_key in public_keys:
                 output += self._rr('SMIMEA', params, TLSAssociationData.create(None, public_key=public_key, matching=1, **params), name=name)
                 output += self._rr('SMIMEA', params, TLSAssociationData.create(None, public_key=public_key, matching=2, **params), name=name)
@@ -722,6 +740,15 @@ class BindTool:
 
         return self._rr('CAA', params, CertificateAuthorityAuthorizationData.create(None, **params))
 
+    def bimi_record(self, args: Sequence[tuple[str, str]], command: str, zone_name: str) -> str:
+        params = self._parse_args('bimi', args, ['selector', 'location', 'evidence_location', 'local_part_selector', 'avatar_preference',
+                                                 'host', 'ttl'],
+                                  {}, {'host': '.'}, command)
+        self._validate(params, command, 'avatar_preference', ('personal', 'brand'), allow_none=True)
+
+        name = '{selector}._bimi{host}'.format(**params)  # noqa: FS002
+        return self._rr('TXT', params, BIMIData.create(None, value=None, **params), name=name)
+
     def dkim_record(self, args: Sequence[tuple[str, str]], command: str, zone_name: str) -> str:
         params = self._parse_args('dkim', args, ['selector', 'domain', 'host', 'ttl'], {'domain': zone_name}, {'host': '.'}, command)
         public_key = self._load_dkim_public_key(str(params['selector']), str(params['domain']))
@@ -743,9 +770,9 @@ class BindTool:
         self._validate(params, command, 'options', ('all', 'any', 'dkim', 'spf'), convert=('0', '1', 'd', 's'))
         self._validate(params, command, 'dkim_alignment', ('strict', 'relaxed'), convert=('s', 'r'))
         self._validate(params, command, 'spf_alignment', ('strict', 'relaxed'), convert=('s', 'r'))
-        self._validate(params, command, 'report_format', ('afrf', 'iodef'))
-        self._validate_numeric(params, command, 'interval')
-        self._validate_numeric(params, command, 'percent')
+        self._validate(params, command, 'report_format', ('afrf', 'iodef'), allow_none=True)
+        self._validate_numeric(params, command, 'interval', allow_none=True)
+        self._validate_numeric(params, command, 'percent', allow_none=True)
 
         name = '_dmarc{host}'.format(**params)  # noqa: FS002
         return self._rr('TXT', params, DMARCData.create(None, value=None,
@@ -925,6 +952,8 @@ class BindTool:
                             output = self._append(output, self.acme_record(args, command, zone_name))
                         elif ('caa' == record):
                             output = self._append(output, self.caa_record(args, command, zone_name))
+                        elif ('bimi' == record):
+                            output = self._append(output, self.bimi_record(args, command, zone_name))
                         elif ('dkim' == record):
                             output = self._append(output, self.dkim_record(args, command, zone_name))
                         elif ('dmarc' == record):
